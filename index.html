@@ -21,6 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     :root {
       --bg: #0d0f14; --bg-elevated: #151821; --card: #1a1e28; --card-hover: #222733;
@@ -814,6 +815,230 @@
     }
   }
 
+  // ===== SUPABASE (sync entre dispositivos) =====
+  const SUPABASE_URL = "https://okfltvjhfotxtudeommx.supabase.co";
+  const SUPABASE_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im9rZmx0dmpoZm90eHR1ZGVvbW14Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTM2NTIzMzEsImV4cCI6MjEwOTIyODMzMX0.L00kUfIYrAmi05PTR1eKgwpuwrK3uLUjaHbhH1WW_QM";
+  const sb = (typeof supabase !== "undefined")
+    ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON)
+    : null;
+  let syncing = false;
+  let cloudOk = false;
+
+  function rowIngreso(i) {
+    return {
+      id: i.id,
+      fecha: i.fecha,
+      monto: i.monto,
+      cortes: i.cortes || 0,
+      metodo: i.metodo || null,
+      monto_efectivo: typeof i.montoEfectivo === "number" ? i.montoEfectivo : null,
+      cliente_id: i.clienteId || null,
+      notas: i.notas || null,
+      updated_at: new Date().toISOString()
+    };
+  }
+  function fromIngreso(r) {
+    return {
+      id: Number(r.id),
+      fecha: r.fecha,
+      monto: Number(r.monto),
+      cortes: Number(r.cortes) || 0,
+      metodo: r.metodo || "Efectivo",
+      montoEfectivo: r.monto_efectivo != null ? Number(r.monto_efectivo) : undefined,
+      clienteId: r.cliente_id ? Number(r.cliente_id) : null,
+      notas: r.notas || ""
+    };
+  }
+  function rowGasto(g) {
+    return {
+      id: g.id,
+      fecha: g.fecha,
+      categoria: g.categoria || null,
+      monto: g.monto,
+      notas: g.notas || null,
+      recurrente: !!g.recurrente,
+      updated_at: new Date().toISOString()
+    };
+  }
+  function fromGasto(r) {
+    return {
+      id: Number(r.id),
+      fecha: r.fecha,
+      categoria: r.categoria || "Otros",
+      monto: Number(r.monto),
+      notas: r.notas || "",
+      recurrente: !!r.recurrente
+    };
+  }
+  function rowCliente(c) {
+    return {
+      id: c.id,
+      nombre: c.nombre,
+      apellido: c.apellido || null,
+      telefono: c.telefono || null,
+      turno: c.turno || null,
+      hora: c.hora || null,
+      notas: c.notas || null,
+      updated_at: new Date().toISOString()
+    };
+  }
+  function fromCliente(r) {
+    return {
+      id: Number(r.id),
+      nombre: r.nombre || "",
+      apellido: r.apellido || "",
+      telefono: r.telefono || "",
+      turno: r.turno || "",
+      hora: r.hora || "",
+      notas: r.notas || ""
+    };
+  }
+  function rowCierre(c) {
+    return {
+      id: c.id,
+      fecha: c.fecha,
+      total_esperado: c.totalEsperado,
+      efectivo_esperado: c.efectivoEsperado,
+      total_contado: c.totalContado,
+      diferencia: c.diferencia,
+      metodos: c.metodos || {},
+      notas: c.notas || null,
+      ingresos_count: c.ingresosCount || 0,
+      creado: c.creado || null,
+      updated_at: new Date().toISOString()
+    };
+  }
+  function fromCierre(r) {
+    return {
+      id: Number(r.id),
+      fecha: r.fecha,
+      totalEsperado: Number(r.total_esperado) || 0,
+      efectivoEsperado: Number(r.efectivo_esperado) || 0,
+      totalContado: Number(r.total_contado) || 0,
+      diferencia: Number(r.diferencia) || 0,
+      metodos: r.metodos || {},
+      notas: r.notas || "",
+      ingresosCount: Number(r.ingresos_count) || 0,
+      creado: r.creado || ""
+    };
+  }
+  function rowServicio(s, idx) {
+    return {
+      id: s.id || (idx + 1),
+      nombre: s.nombre,
+      precio: s.precio,
+      updated_at: new Date().toISOString()
+    };
+  }
+  function fromServicio(r) {
+    return {
+      id: Number(r.id),
+      nombre: r.nombre,
+      precio: Number(r.precio) || 0
+    };
+  }
+
+  async function cloudUpsert(table, rows) {
+    if (!sb || !rows || !rows.length) return true;
+    const { error } = await sb.from(table).upsert(rows, { onConflict: "id" });
+    if (error) { console.error("upsert", table, error); return false; }
+    return true;
+  }
+  async function cloudDelete(table, id) {
+    if (!sb) return true;
+    const { error } = await sb.from(table).delete().eq("id", id);
+    if (error) { console.error("delete", table, error); return false; }
+    return true;
+  }
+  async function cloudReplaceAll(table, rows) {
+    if (!sb) return true;
+    // Borrar todo y volver a insertar (sirve para servicios que se editan en bloque)
+    const { error: delErr } = await sb.from(table).delete().neq("id", -1);
+    if (delErr) { console.error("replace del", table, delErr); return false; }
+    if (!rows.length) return true;
+    const { error } = await sb.from(table).insert(rows);
+    if (error) { console.error("replace ins", table, error); return false; }
+    return true;
+  }
+
+  async function syncFromCloud() {
+    if (!sb || syncing) return false;
+    syncing = true;
+    try {
+      const [ri, rg, rc, rz, rs] = await Promise.all([
+        sb.from("ingresos").select("*"),
+        sb.from("gastos").select("*"),
+        sb.from("clientes").select("*"),
+        sb.from("cierres").select("*"),
+        sb.from("servicios").select("*")
+      ]);
+      if (ri.error || rg.error || rc.error || rz.error || rs.error) {
+        console.error("sync read", ri.error || rg.error || rc.error || rz.error || rs.error);
+        cloudOk = false;
+        toast("Sin conexión a la nube, usando datos locales");
+        return false;
+      }
+      ingresos = (ri.data || []).map(fromIngreso);
+      gastos = (rg.data || []).map(fromGasto);
+      clientes = (rc.data || []).map(fromCliente);
+      cierres = (rz.data || []).map(fromCierre);
+      if (rs.data && rs.data.length) {
+        servicios = rs.data.map(fromServicio);
+      }
+      saveJSON("barberia_ingresos", ingresos);
+      saveJSON("barberia_gastos", gastos);
+      saveJSON("barberia_clientes", clientes);
+      saveJSON("barberia_cierres", cierres);
+      saveJSON("barberia_servicios", servicios);
+      cloudOk = true;
+      return true;
+    } catch (e) {
+      console.error(e);
+      cloudOk = false;
+      toast("Error al sincronizar");
+      return false;
+    } finally {
+      syncing = false;
+    }
+  }
+
+  async function pushIngresos() {
+    if (!sb) return;
+    await cloudUpsert("ingresos", ingresos.map(rowIngreso));
+  }
+  async function pushGastos() {
+    if (!sb) return;
+    await cloudUpsert("gastos", gastos.map(rowGasto));
+  }
+  async function pushClientes() {
+    if (!sb) return;
+    await cloudUpsert("clientes", clientes.map(rowCliente));
+  }
+  async function pushCierres() {
+    if (!sb) return;
+    await cloudUpsert("cierres", cierres.map(rowCierre));
+  }
+  async function pushServicios() {
+    if (!sb) return;
+    const rows = servicios.map((s, i) => rowServicio({ ...s, id: s.id || (i + 1) }, i));
+    await cloudReplaceAll("servicios", rows);
+  }
+
+  // Primera carga: si la nube está vacía y hay datos locales, subirlos
+  async function bootstrapCloudIfEmpty() {
+    if (!sb) return;
+    try {
+      const { count, error } = await sb.from("ingresos").select("*", { count: "exact", head: true });
+      if (error) return;
+      const localCount = ingresos.length + gastos.length + clientes.length;
+      if ((count === 0 || count === null) && localCount > 0) {
+        toast("Subiendo datos locales a la nube...");
+        await Promise.all([pushIngresos(), pushGastos(), pushClientes(), pushCierres(), pushServicios()]);
+        toast("Datos subidos a la nube");
+      }
+    } catch (e) { console.error(e); }
+  }
+
   const MESES = ["ENERO","FEBRERO","MARZO","ABRIL","MAYO","JUNIO","JULIO","AGOSTO","SEPTIEMBRE","OCTUBRE","NOVIEMBRE","DICIEMBRE"];
   const MESES_CORTOS = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
   const DIAS = ["DOMINGO","LUNES","MARTES","MIÉRCOLES","JUEVES","VIERNES","SÁBADO"];
@@ -911,7 +1136,7 @@
       document.getElementById("login-error").textContent = "Contraseña incorrecta";
     }
   }
-  function entrarApp() {
+  async function entrarApp() {
     document.documentElement.classList.add("sesion-activa");
     document.getElementById("login-screen").classList.add("hidden");
     document.getElementById("app").classList.remove("hidden");
@@ -919,9 +1144,16 @@
     initFechaCarga();
     initFechaGasto();
     initMontoInputs();
+    // Sincronizar desde la nube
+    if (sb) {
+      toast("Sincronizando...");
+      await bootstrapCloudIfEmpty();
+      await syncFromCloud();
+    }
     renderChipsServicios();
     poblarSelectClientes();
     actualizarTodo();
+    if (cloudOk) toast("Sincronizado");
   }
   function cerrarSesion() {
     if (!confirm("¿Cerrar sesión?")) return;
@@ -1061,6 +1293,7 @@
     servicios = nuevos;
     renderChipsServicios();
     cerrarModal();
+    pushServicios();
     toast("Servicios actualizados");
   }
 
@@ -1121,6 +1354,7 @@
     }
     if (!saveJSON("barberia_ingresos", nuevos)) return;
     ingresos = nuevos;
+    pushIngresos();
     if (editandoIngresoId) {
       editandoIngresoId = null;
       document.getElementById("titulo-carga").textContent = "Cargar ingreso";
@@ -1184,6 +1418,7 @@
     const nuevos = ingresos.filter(x => x.id !== id);
     if (!saveJSON("barberia_ingresos", nuevos)) return;
     ingresos = nuevos;
+    cloudDelete("ingresos", id);
     if (editandoIngresoId === id) cancelarEdicionIngreso();
     actualizarTodo();
   }
@@ -1291,6 +1526,7 @@
     });
     if (!saveJSON("barberia_gastos", nuevos)) return;
     gastos = nuevos;
+    pushGastos();
     actualizarGastosMes();
     toast(`${faltantes.length} gasto(s) copiado(s)`);
   }
@@ -1315,6 +1551,7 @@
     }
     if (!saveJSON("barberia_gastos", nuevos)) return;
     gastos = nuevos;
+    pushGastos();
     if (editandoGastoId) {
       editandoGastoId = null;
       mesAntesDeEditarGasto = null;
@@ -1369,6 +1606,7 @@
     const nuevos = gastos.filter(x => x.id !== id);
     if (!saveJSON("barberia_gastos", nuevos)) return;
     gastos = nuevos;
+    cloudDelete("gastos", id);
     if (editandoGastoId === id) cancelarEdicionGasto();
     actualizarTodo();
   }
@@ -1403,6 +1641,7 @@
     }
     if (!saveJSON("barberia_clientes", nuevos)) return;
     clientes = nuevos;
+    pushClientes();
     ocultarFormCliente();
     poblarSelectClientes();
     filtrarClientes(filtroActual);
@@ -1429,8 +1668,12 @@
     const nuevosClientes = clientes.filter(x => x.id !== id);
     if (!saveJSON("barberia_clientes", nuevosClientes)) return;
     clientes = nuevosClientes;
+    cloudDelete("clientes", id);
     const nuevosIngresos = ingresos.map(i => i.clienteId === id ? { ...i, clienteId: null } : i);
-    if (saveJSON("barberia_ingresos", nuevosIngresos)) ingresos = nuevosIngresos;
+    if (saveJSON("barberia_ingresos", nuevosIngresos)) {
+      ingresos = nuevosIngresos;
+      pushIngresos();
+    }
     if (editandoClienteId === id) ocultarFormCliente();
     poblarSelectClientes();
     filtrarClientes(filtroActual);
@@ -1740,6 +1983,7 @@
     const nuevos = [...cierres.filter(c => c.fecha !== hoy), cierre];
     if (!saveJSON("barberia_cierres", nuevos)) return;
     cierres = nuevos;
+    pushCierres();
     cerrarModal();
     actualizarTodo();
     toast("Día cerrado");
@@ -1756,6 +2000,7 @@
     const nuevos = cierres.filter(x => x.id !== id);
     if (!saveJSON("barberia_cierres", nuevos)) return;
     cierres = nuevos;
+    cloudDelete("cierres", id);
     cerrarModal();
     actualizarTodo();
     toast("Cierre eliminado");
@@ -2006,6 +2251,7 @@
         saveJSON("barberia_clientes", clientes);
         saveJSON("barberia_cierres", cierres);
         saveJSON("barberia_servicios", servicios);
+        Promise.all([pushIngresos(), pushGastos(), pushClientes(), pushCierres(), pushServicios()]);
         marcarBackupHecho();
         renderChipsServicios();
         poblarSelectClientes();
