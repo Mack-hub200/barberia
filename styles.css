@@ -1,4 +1,4 @@
-@font-face { font-family: Inter; font-weight: 400 700; font-style: normal; font-display: swap; src: url("fonts/Inter.woff2") format("woff2"); }
+@font-face { font-family: Inter; font-weight: 400 700; font-style: normal; font-display: swap; src: url("Inter.woff2") format("woff2"); }
     :root {
       --bg: #0d0f14; --bg-elevated: #151821; --card: #1a1e28; --card-hover: #222733;
       --gold: #d4b45a; --gold-soft: #e8c97a; --gold-dark: #b8953a; --ink: #1a1408;

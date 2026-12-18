@@ -1,5 +1,5 @@
 const CACHE = "barberia-v3";
-const ASSETS = ["./", "./index.html", "./app.js", "./supabase.js", "./styles.css", "./boot.js", "./manifest.json", "./fonts/Inter.woff2"];
+const ASSETS = ["./", "./index.html", "./app.js", "./supabase.js", "./styles.css", "./boot.js", "./manifest.json", "./Inter.woff2"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
